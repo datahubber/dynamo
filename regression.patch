@@ -1,0 +1,74 @@
+diff --git a/deploy/inference-gateway/ext-proc/src/server.rs b/deploy/inference-gateway/ext-proc/src/server.rs
+index 085470c..fcb126a 100644
+--- a/deploy/inference-gateway/ext-proc/src/server.rs
++++ b/deploy/inference-gateway/ext-proc/src/server.rs
+@@ -1922,8 +1922,69 @@ mod tests {
+     async fn run(c: &mut ExternalProcessorClient<tonic::transport::Channel>) {
+         run_stream(c, stream()).await;
+     }
+
++    #[tokio::test]
++    async fn test_request_trailers_complete_buffered_body() {
++        use crate::proto::envoy::service::ext_proc::v3::{
++            body_mutation::Mutation, processing_response::Response,
++        };
++
++        for trailers in [false, true] {
++            let tracker = Arc::new(Tracker::agg());
++            let mut frames = stream();
++            frames.truncate(1);
++            let payload = br#"{"model":"m","messages":[]}"#;
++            for (body, end_of_stream) in [(&payload[..8], false), (&payload[8..], !trailers)] {
++                frames.push(ProcessingRequest {
++                    request: Some(ProcReq::RequestBody(HttpBody {
++                        body: body.to_vec(),
++                        end_of_stream,
++                    })),
++                    ..Default::default()
++                });
++            }
++            if trailers {
++                frames.push(ProcessingRequest {
++                    request: Some(ProcReq::RequestTrailers(Default::default())),
++                    ..Default::default()
++                });
++            }
++
++            let mut replies = connect(tracker.clone())
++                .await
++                .process(tokio_stream::iter(frames))
++                .await
++                .unwrap()
++                .into_inner();
++            let mut responses = Vec::new();
++            while let Some(reply) = replies.message().await.unwrap() {
++                responses.push(reply.response.unwrap());
++            }
++            assert_eq!(tracker.add.load(Ordering::SeqCst), 1);
++            assert_eq!(responses.len(), if trailers { 3 } else { 2 });
++            assert!(matches!(responses[0], Response::RequestHeaders(_)));
++            let Response::RequestBody(body) = &responses[1] else {
++                panic!("expected a request body");
++            };
++            let mutation = body
++                .response
++                .as_ref()
++                .unwrap()
++                .body_mutation
++                .as_ref()
++                .unwrap();
++            let Some(Mutation::StreamedResponse(chunk)) = &mutation.mutation else {
++                panic!("expected a streamed body");
++            };
++            assert_eq!(chunk.body, payload.as_slice());
++            assert_eq!(chunk.end_of_stream, !trailers);
++            if trailers {
++                assert!(matches!(responses[2], Response::RequestTrailers(_)));
++            }
++        }
++    }
++
+     /// add_request: pick() is invoked → registers request with the slot tracker.
+     #[tokio::test]
+     async fn test_add_request_called() {
+         let t = Arc::new(Tracker::agg());
