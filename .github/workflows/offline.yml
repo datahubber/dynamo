@@ -1,0 +1,26 @@
+name: prepare offline Rust dependencies
+on:
+  push:
+    branches: [codex/extproc-ci-20164]
+    paths: ['recipient.pem', 'prepare.sh', '.github/workflows/offline.yml']
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Pin and stage the compiler and locked dependencies
+        run: bash prepare.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-ext-proc
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            offline.enc
+            wrapped.bin
