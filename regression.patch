@@ -1,70 +1,59 @@
 diff --git a/deploy/inference-gateway/ext-proc/src/server.rs b/deploy/inference-gateway/ext-proc/src/server.rs
-index 085470c..fcb126a 100644
+index 072f52f..4ab2528 100644
 --- a/deploy/inference-gateway/ext-proc/src/server.rs
 +++ b/deploy/inference-gateway/ext-proc/src/server.rs
-@@ -1922,8 +1922,69 @@ mod tests {
-     async fn run(c: &mut ExternalProcessorClient<tonic::transport::Channel>) {
-         run_stream(c, stream()).await;
+@@ -1997,8 +1997,58 @@ mod tests {
+             }
+         }
      }
 
 +    #[tokio::test]
-+    async fn test_request_trailers_complete_buffered_body() {
++    async fn test_unary_response_trailers_keep_body_open() {
 +        use crate::proto::envoy::service::ext_proc::v3::{
 +            body_mutation::Mutation, processing_response::Response,
 +        };
 +
 +        for trailers in [false, true] {
-+            let tracker = Arc::new(Tracker::agg());
 +            let mut frames = stream();
-+            frames.truncate(1);
-+            let payload = br#"{"model":"m","messages":[]}"#;
-+            for (body, end_of_stream) in [(&payload[..8], false), (&payload[8..], !trailers)] {
-+                frames.push(ProcessingRequest {
-+                    request: Some(ProcReq::RequestBody(HttpBody {
-+                        body: body.to_vec(),
-+                        end_of_stream,
-+                    })),
-+                    ..Default::default()
-+                });
-+            }
 +            if trailers {
++                let Some(ProcReq::ResponseBody(last)) = &mut frames.last_mut().unwrap().request else {
++                    panic!("expected a final response chunk");
++                };
++                last.end_of_stream = false;
 +                frames.push(ProcessingRequest {
-+                    request: Some(ProcReq::RequestTrailers(Default::default())),
++                    request: Some(ProcReq::ResponseTrailers(Default::default())),
 +                    ..Default::default()
 +                });
 +            }
 +
-+            let mut replies = connect(tracker.clone())
++            let mut replies = connect(Arc::new(Tracker::agg()))
 +                .await
 +                .process(tokio_stream::iter(frames))
 +                .await
 +                .unwrap()
 +                .into_inner();
-+            let mut responses = Vec::new();
++            let mut bodies = 0;
++            let mut acknowledgments = 0;
 +            while let Some(reply) = replies.message().await.unwrap() {
-+                responses.push(reply.response.unwrap());
++                match reply.response.unwrap() {
++                    Response::ResponseBody(body) => {
++                        let mutation = body.response.unwrap().body_mutation.unwrap();
++                        let Some(Mutation::StreamedResponse(chunk)) = mutation.mutation else {
++                            panic!("expected a streamed body");
++                        };
++                        assert_eq!(chunk.body, b"{}");
++                        assert_eq!(chunk.end_of_stream, !trailers);
++                        bodies += 1;
++                    }
++                    Response::ResponseTrailers(_) => {
++                        assert_eq!(bodies, 1);
++                        acknowledgments += 1;
++                    }
++                    _ => {}
++                }
 +            }
-+            assert_eq!(tracker.add.load(Ordering::SeqCst), 1);
-+            assert_eq!(responses.len(), if trailers { 3 } else { 2 });
-+            assert!(matches!(responses[0], Response::RequestHeaders(_)));
-+            let Response::RequestBody(body) = &responses[1] else {
-+                panic!("expected a request body");
-+            };
-+            let mutation = body
-+                .response
-+                .as_ref()
-+                .unwrap()
-+                .body_mutation
-+                .as_ref()
-+                .unwrap();
-+            let Some(Mutation::StreamedResponse(chunk)) = &mutation.mutation else {
-+                panic!("expected a streamed body");
-+            };
-+            assert_eq!(chunk.body, payload.as_slice());
-+            assert_eq!(chunk.end_of_stream, !trailers);
-+            if trailers {
-+                assert!(matches!(responses[2], Response::RequestTrailers(_)));
-+            }
++            assert_eq!(bodies, 1);
++            assert_eq!(acknowledgments, usize::from(trailers));
 +        }
 +    }
 +

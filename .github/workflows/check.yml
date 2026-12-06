@@ -15,7 +15,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "4"
       CARGO_TERM_COLOR: never
-      BASE: 612d60020d08783a85ae2e51bbb791c131c2748a
+      BASE: f1b0543852c213bc9b18578623ce7750cf766430
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -24,7 +24,7 @@ jobs:
         run: |
           df -h .
           git init -q src
-          git -C src fetch -q --depth 1 https://github.com/ai-dynamo/dynamo.git "$BASE"
+          git -C src fetch -q --depth 1 https://github.com/datahubber/dynamo.git "$BASE"
           git -C src checkout --detach FETCH_HEAD
           test "$(git -C src rev-parse HEAD)" = "$BASE"
       - name: Install native build prerequisites
@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           trap 'git -C src diff --stat; df -h .' EXIT
-          for f in server.rs envoy_helpers.rs; do
+          for f in server.rs; do
             file="deploy/inference-gateway/ext-proc/src/$f"
             git -C src apply --include="$file" "$PWD/request-trailers.patch"
             rustfmt +1.96.1 --edition 2024 --check "src/$file" || true
